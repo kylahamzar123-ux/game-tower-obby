@@ -1,0 +1,443 @@
+```html
+<!DOCTYPE html>
+<html lang="id">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Tower Obby - Kelas 11 Programmer Edition</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <style>
+        body {
+            margin: 0;
+            overflow: hidden;
+            background: linear-gradient(to bottom, #1a1a2e, #16213e);
+            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+            touch-action: none;
+        }
+
+        #game-container {
+            width: 100vw;
+            height: 100vh;
+            perspective: 1000px;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+        }
+
+        #world {
+            width: 100%;
+            height: 100%;
+            position: relative;
+            transform-style: preserve-3d;
+            transition: transform 0.1s ease-out;
+        }
+
+        .entity {
+            position: absolute;
+            transform-style: preserve-3d;
+            transition: background 0.3s;
+        }
+
+        /* Player Style */
+        #player {
+            width: 30px;
+            height: 30px;
+            background: #00d2ff;
+            border: 2px solid #fff;
+            border-radius: 5px;
+            position: absolute;
+            z-index: 100;
+            box-shadow: 0 0 15px #00d2ff;
+        }
+
+        /* Platform Styles */
+        .platform {
+            background: rgba(255, 255, 255, 0.2);
+            border: 1px solid rgba(255, 255, 255, 0.4);
+            border-radius: 4px;
+            box-shadow: 0 4px 15px rgba(0,0,0,0.3);
+        }
+
+        .lava {
+            background: #ff4d4d !important;
+            box-shadow: 0 0 20px #ff4d4d !important;
+            animation: pulse 1s infinite alternate;
+        }
+
+        .checkpoint {
+            background: #44ff44 !important;
+            box-shadow: 0 0 20px #44ff44 !important;
+        }
+
+        @keyframes pulse {
+            from { opacity: 0.7; }
+            to { opacity: 1; }
+        }
+
+        /* UI Elements */
+        #ui {
+            position: fixed;
+            top: 20px;
+            left: 20px;
+            color: white;
+            z-index: 1000;
+            pointer-events: none;
+        }
+
+        #controls-hint {
+            position: fixed;
+            bottom: 20px;
+            right: 20px;
+            color: rgba(255,255,255,0.5);
+            font-size: 0.8rem;
+            text-align: right;
+        }
+
+        /* Mobile Controls */
+        #mobile-btns {
+            position: fixed;
+            bottom: 30px;
+            left: 30px;
+            display: grid;
+            grid-template-columns: repeat(3, 50px);
+            gap: 10px;
+            z-index: 2000;
+        }
+
+        .btn {
+            width: 50px;
+            height: 50px;
+            background: rgba(255,255,255,0.2);
+            border-radius: 10px;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            color: white;
+            user-select: none;
+            cursor: pointer;
+            pointer-events: auto;
+        }
+
+        .btn:active { background: rgba(255,255,255,0.4); }
+
+        #jump-btn {
+            position: fixed;
+            bottom: 30px;
+            right: 30px;
+            width: 70px;
+            height: 70px;
+            border-radius: 50%;
+            background: rgba(0, 210, 255, 0.4);
+        }
+
+        #win-screen {
+            display: none;
+            position: fixed;
+            inset: 0;
+            background: rgba(0,0,0,0.8);
+            color: white;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            z-index: 9999;
+        }
+    </style>
+</head>
+<body>
+
+    <div id="ui">
+        <h1 class="text-2xl font-bold">TOWER OBBY</h1>
+        <p class="text-lg">Level: <span id="level-display">1</span> / 10</p>
+        <p class="text-sm opacity-70">Jatuh: <span id="death-display">0</span></p>
+    </div>
+
+    <div id="controls-hint">
+        WASD / Panah untuk Bergerak<br>
+        SPASI untuk Lompat
+    </div>
+
+    <div id="mobile-btns" class="md:hidden">
+        <div></div><div class="btn" id="up">↑</div><div></div>
+        <div class="btn" id="left">←</div><div class="btn" id="down">↓</div><div class="btn" id="right">→</div>
+    </div>
+    <div id="jump-btn" class="btn md:hidden" id="jump">JUMP</div>
+
+    <div id="game-container">
+        <div id="world">
+            <div id="player"></div>
+            <!-- Platforms will be generated here -->
+        </div>
+    </div>
+
+    <div id="win-screen">
+        <h1 class="text-5xl font-bold mb-4 text-yellow-400">TAMAT!</h1>
+        <p class="text-xl mb-6">Kamu berhasil menaklukkan Tower!</p>
+        <button onclick="location.reload()" class="px-8 py-3 bg-blue-500 rounded-full font-bold hover:bg-blue-600 transition">Main Lagi</button>
+    </div>
+
+    <script>
+        const world = document.getElementById('world');
+        const playerEl = document.getElementById('player');
+        const levelDisplay = document.getElementById('level-display');
+        const deathDisplay = document.getElementById('death-display');
+        const winScreen = document.getElementById('win-screen');
+
+        // Game State
+        let player = {
+            x: 0, y: 0, z: 0,
+            vx: 0, vy: 0, vz: 0,
+            width: 30, height: 30,
+            speed: 4,
+            jumpPower: 12,
+            grounded: false
+        };
+
+        let camera = { x: 0, y: 0 };
+        let gravity = 0.5;
+        let currentLevel = 1;
+        let deaths = 0;
+        let platforms = [];
+        let keys = {};
+
+        // Level Design (x, y, width, height, type)
+        // y is vertical in our 2D-ish implementation but handled as 3D layers
+        const levelData = [
+            // Level 1: Basics
+            { id: 1, color: '#4cc9f0', obstacles: [
+                {x: 0, y: 200, w: 200, h: 40, type: 'start'},
+                {x: 250, y: 150, w: 100, h: 40},
+                {x: 400, y: 100, w: 100, h: 40},
+                {x: 550, y: 50, w: 150, h: 40, type: 'checkpoint'}
+            ]},
+            // Level 2: Gaps
+            { id: 2, color: '#4361ee', obstacles: [
+                {x: 750, y: 50, w: 80, h: 40},
+                {x: 900, y: 50, w: 80, h: 40},
+                {x: 1050, y: 50, w: 80, h: 40},
+                {x: 1200, y: 50, w: 150, h: 40, type: 'checkpoint'}
+            ]},
+            // Level 3: Lava intro
+            { id: 3, color: '#3f37c9', obstacles: [
+                {x: 1400, y: 50, w: 200, h: 20},
+                {x: 1450, y: 35, w: 30, h: 15, type: 'lava'},
+                {x: 1550, y: 35, w: 30, h: 15, type: 'lava'},
+                {x: 1650, y: 0, w: 150, h: 40, type: 'checkpoint'}
+            ]},
+            // Level 4: Moving Platforms
+            { id: 4, color: '#480ca8', obstacles: [
+                {x: 1850, y: 0, w: 80, h: 40, move: {range: 150, axis: 'y', speed: 0.05}},
+                {x: 2100, y: 0, w: 80, h: 40, move: {range: 150, axis: 'y', speed: 0.07}},
+                {x: 2300, y: 0, w: 150, h: 40, type: 'checkpoint'}
+            ]},
+            // Level 5: Slim path
+            { id: 5, color: '#560bad', obstacles: [
+                {x: 2500, y: 0, w: 300, h: 15},
+                {x: 2850, y: -50, w: 15, h: 15},
+                {x: 2950, y: -100, w: 15, h: 15},
+                {x: 3050, y: -150, w: 150, h: 40, type: 'checkpoint'}
+            ]},
+            // Level 6: The Climb
+            { id: 6, color: '#7209b7', obstacles: [
+                {x: 3250, y: -200, w: 60, h: 20},
+                {x: 3300, y: -280, w: 60, h: 20},
+                {x: 3250, y: -360, w: 60, h: 20},
+                {x: 3400, y: -440, w: 150, h: 40, type: 'checkpoint'}
+            ]},
+            // Level 7: Fast Moving
+            { id: 7, color: '#b5179e', obstacles: [
+                {x: 3600, y: -440, w: 60, h: 30, move: {range: 200, axis: 'x', speed: 0.1}},
+                {x: 3900, y: -440, w: 60, h: 30, move: {range: 200, axis: 'x', speed: 0.12}},
+                {x: 4200, y: -440, w: 150, h: 40, type: 'checkpoint'}
+            ]},
+            // Level 8: Lava Jump
+            { id: 8, color: '#f72585', obstacles: [
+                {x: 4400, y: -440, w: 400, h: 20},
+                {x: 4480, y: -460, w: 20, h: 20, type: 'lava'},
+                {x: 4580, y: -460, w: 20, h: 20, type: 'lava'},
+                {x: 4680, y: -460, w: 20, h: 20, type: 'lava'},
+                {x: 4850, y: -500, w: 150, h: 40, type: 'checkpoint'}
+            ]},
+            // Level 9: Precision
+            { id: 9, color: '#3a0ca3', obstacles: [
+                {x: 5050, y: -550, w: 40, h: 10},
+                {x: 5150, y: -600, w: 40, h: 10},
+                {x: 5250, y: -650, w: 40, h: 10},
+                {x: 5350, y: -700, w: 40, h: 10},
+                {x: 5450, y: -750, w: 150, h: 40, type: 'checkpoint'}
+            ]},
+            // Level 10: Final Stretch
+            { id: 10, color: '#000000', obstacles: [
+                {x: 5650, y: -750, w: 100, h: 20, move: {range: 300, axis: 'y', speed: 0.08}},
+                {x: 5800, y: -750, w: 100, h: 20, move: {range: 300, axis: 'y', speed: -0.08}},
+                {x: 6000, y: -750, w: 200, h: 60, type: 'win'}
+            ]}
+        ];
+
+        let checkpoint = { x: 0, y: 150 };
+
+        function initGame() {
+            // Build the world
+            levelData.forEach(lvl => {
+                lvl.obstacles.forEach(obs => {
+                    const el = document.createElement('div');
+                    el.className = `entity platform ${obs.type || ''}`;
+                    el.style.width = obs.w + 'px';
+                    el.style.height = obs.h + 'px';
+                    el.style.left = obs.x + 'px';
+                    el.style.top = obs.y + 'px';
+                    if (obs.type === 'checkpoint' || obs.type === 'start') {
+                        // el background is set via CSS
+                    } else {
+                        el.style.background = lvl.color;
+                    }
+                    
+                    world.appendChild(el);
+                    
+                    platforms.push({
+                        ...obs,
+                        el: el,
+                        initialX: obs.x,
+                        initialY: obs.y,
+                        level: lvl.id
+                    });
+                });
+            });
+
+            resetToCheckpoint();
+            requestAnimationFrame(gameLoop);
+        }
+
+        function resetToCheckpoint() {
+            player.x = checkpoint.x;
+            player.y = checkpoint.y - 50;
+            player.vx = 0;
+            player.vy = 0;
+        }
+
+        // Input Handling
+        window.addEventListener('keydown', e => keys[e.code] = true);
+        window.addEventListener('keyup', e => keys[e.code] = false);
+
+        // Mobile input
+        const bindMobile = (id, key) => {
+            const el = document.getElementById(id);
+            el.addEventListener('touchstart', (e) => { e.preventDefault(); keys[key] = true; });
+            el.addEventListener('touchend', (e) => { e.preventDefault(); keys[key] = false; });
+        };
+        bindMobile('up', 'ArrowUp');
+        bindMobile('down', 'ArrowDown');
+        bindMobile('left', 'ArrowLeft');
+        bindMobile('right', 'ArrowRight');
+        bindMobile('jump-btn', 'Space');
+
+        function update() {
+            // Horizontal Movement
+            if (keys['ArrowLeft'] || keys['KeyA']) player.vx = -player.speed;
+            else if (keys['ArrowRight'] || keys['KeyD']) player.vx = player.speed;
+            else player.vx *= 0.8;
+
+            // Jump
+            if ((keys['Space'] || keys['ArrowUp'] || keys['KeyW']) && player.grounded) {
+                player.vy = -player.jumpPower;
+                player.grounded = false;
+            }
+
+            // Gravity
+            player.vy += gravity;
+
+            // Apply Velocity
+            player.x += player.vx;
+            player.y += player.vy;
+
+            // Platform Collision & Animation
+            player.grounded = false;
+            const now = Date.now();
+
+            platforms.forEach(p => {
+                // Update moving platforms
+                if (p.move) {
+                    const offset = Math.sin(now * p.move.speed * 0.05) * p.move.range;
+                    if (p.move.axis === 'x') {
+                        p.x = p.initialX + offset;
+                        p.el.style.left = p.x + 'px';
+                    } else {
+                        p.y = p.initialY + offset;
+                        p.el.style.top = p.y + 'px';
+                    }
+                }
+
+                // Check collision
+                if (player.x + player.width > p.x && 
+                    player.x < p.x + p.w &&
+                    player.y + player.height > p.y && 
+                    player.y < p.y + p.h) {
+                    
+                    if (p.type === 'lava') {
+                        deaths++;
+                        deathDisplay.innerText = deaths;
+                        resetToCheckpoint();
+                        return;
+                    }
+
+                    if (p.type === 'win') {
+                        winScreen.style.display = 'flex';
+                        return;
+                    }
+
+                    if (p.type === 'checkpoint') {
+                        if (currentLevel < p.level) {
+                            currentLevel = p.level;
+                            levelDisplay.innerText = currentLevel;
+                            checkpoint = { x: p.x + p.w/2 - 15, y: p.y };
+                        }
+                    }
+
+                    // Simple floor collision
+                    if (player.vy > 0 && player.y + player.height - player.vy <= p.y) {
+                        player.y = p.y - player.height;
+                        player.vy = 0;
+                        player.grounded = true;
+                    } 
+                    // Wall collision
+                    else if (player.vx > 0 && player.x + player.width - player.vx <= p.x) {
+                        player.x = p.x - player.width;
+                    }
+                    else if (player.vx < 0 && player.x - player.vx >= p.x + p.w) {
+                        player.x = p.x + p.w;
+                    }
+                }
+            });
+
+            // Fall off world
+            if (player.y > 1000) {
+                deaths++;
+                deathDisplay.innerText = deaths;
+                resetToCheckpoint();
+            }
+
+            // Update Camera
+            camera.x += (player.x - camera.x - window.innerWidth/2) * 0.1;
+            camera.y += (player.y - camera.y - window.innerHeight/2) * 0.1;
+        }
+
+        function draw() {
+            // Update player element
+            playerEl.style.left = player.x + 'px';
+            playerEl.style.top = player.y + 'px';
+
+            // Transform the world for 3D look
+            world.style.transform = `translate3d(${-camera.x}px, ${-camera.y}px, 0) rotateX(10deg)`;
+        }
+
+        function gameLoop() {
+            update();
+            draw();
+            requestAnimationFrame(gameLoop);
+        }
+
+        window.onload = initGame;
+    </script>
+</body>
+</html>
+
+```
